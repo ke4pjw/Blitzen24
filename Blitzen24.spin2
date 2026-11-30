@@ -1,7 +1,7 @@
 {Spin2_v45}
 {
 *******************************************************
-* Blitzen 24 Edge Ver 2.6.7 (Rocklin)  11/13/2026     *
+* Blitzen 24 Edge Ver 2.6.8 (Rocklin) Dev 11/29/2026  *
 *******************************************************
 
 LICENSE TERMS
@@ -210,7 +210,7 @@ OBJ
         sdr: "sdrelease"              ' Resets and releases the SD card before a reboot (bug 78)
 
 PUB main() | i, j, handle, fsize, merr
-  str.append_str(@buildver, String("Blitzen 24 Edge 2.6.7 (Rocklin)"))
+  str.append_str(@buildver, String("Blitzen 24 Edge 2.6.8 (Rocklin) Dev"))
   resp_ptr     := String("HTTP/1.1 200 OK", $0D, $0A, "Content-Type: text/html", $0D, $0A, "Connection: close", $0D, $0A, $0D, $0A)
   resp_css_ptr := String("HTTP/1.1 200 OK", $0D, $0A, "Content-Type: text/css",$0D, $0A, "Cache-Control: max-age=604800", $0D, $0A, "Connection: close", $0D, $0A, $0D, $0A)
   resp_jpg_ptr := String("HTTP/1.1 200 OK", $0D, $0A, "Cache-Control: max-age=604800", $0D, $0A,  "Content-Type: image/jpeg", $0D, $0A, "Connection: close", $0D, $0A, $0D, $0A)
@@ -1150,7 +1150,7 @@ pub ConfigPixels() |  pixelcount, pixeloffset, i, ei
     ' Assign the staring point in hubram for this output's pixel data.
     PIXELCONFIG[i+3] := pixeloffset + @pixelbuffer
        ' Do this loop until the E1.31 pin is not equal to the pixel output pin.
-       repeat until E131CONFIG[ei] <> PIXELCONFIG[i]
+       repeat until ei >= 432 or E131CONFIG[ei] <> PIXELCONFIG[i]
           if E131CONFIG[ei] == PIXELCONFIG[i]
                ' Assign the pixelbuffer to the universe.
                E131CONFIG[ei+3] := pixeloffset + @pixelbuffer
@@ -1169,7 +1169,8 @@ pub ConfigPixels() |  pixelcount, pixeloffset, i, ei
     i := i + 5
   ' Reserve the last 4 E131CONFIG slots for DMX
   Repeat 4
-    E131CONFIG[ei+3] := pixeloffset + @pixelbuffer
+    if ei < 432                                 ' table full: no slot left to point at
+      E131CONFIG[ei+3] := pixeloffset + @pixelbuffer
     pixeloffset := pixeloffset + 510
     ei := ei + 4
 
@@ -1295,7 +1296,7 @@ pub setprotocol(newp)
   if blinkmode <> true and W6100.e131cognum() == 0
     startrx()
 
-pub httpd(port,PM,socket) | t, i, sir, sockbit, firstopen
+pub httpd(port,PM,socket) | t, i, sir, sockbit, firstopen, netreboot
 
   t := TASKID()
   sockbit := 1 << (socket >> 5)  ' SIR bit for this task's socket
@@ -1359,6 +1360,7 @@ repeat
         ctx[t].readbuffer[2000] := 0
         if str.instr(@ctx[t].readbuffer,string("HTTP/1.1")) <> -1 and (str.instr(@ctx[t].readbuffer,string("GET /")) <> -1  or str.instr(@ctx[t].readbuffer,string("POST /")) <> -1  ) and (str.instr(@ctx[t].readbuffer,string("HTTP/1.1")) > str.instr(@ctx[t].readbuffer,string("GET /")) or str.instr(@ctx[t].readbuffer,string("HTTP/1.1")) > str.instr(@ctx[t].readbuffer,string("POST /")))
            bytefill(@ctx[t].filepath,0,25)
+           netreboot := false                         ' Set by a Network page save with "Reboot after saving" (feature 81)
 
             if str.instr(@ctx[t].readbuffer,string("GET /")) <> -1
               str.mid(@ctx[t].filepath, @ctx[t].readbuffer, str.instr(@ctx[t].readbuffer,string("GET /"))+5, (str.instr(@ctx[t].readbuffer,string("HTTP/1.1"))) - (str.instr(@ctx[t].readbuffer,string("GET /"))) - 6 )
@@ -1376,6 +1378,7 @@ repeat
               str.ucstr(@ctx[t].filepath)
               if str.instr(@ctx[t].filepath,string("NET.HTM")) <> -1
                 netpost()
+                netreboot := str.instr(@ctx[t].readbuffer,string("REBOOT=1")) <> -1
               if str.instr(@ctx[t].filepath,string("E131.HTM")) <> -1
                 e131post()
               if str.instr(@ctx[t].filepath,string("DMX.HTM")) <> -1
@@ -1393,6 +1396,8 @@ repeat
               if str.instr(@ctx[t].filepath,string("UPGRADE.HTM")) <> -1
                 upgradepost()
               checkunsaved()   ' Any POST may have changed the running config
+              if unsaved
+                netreboot := false                   ' Save failed: show net.htm as today, no reboot redirect
 
     '       debug("Filename: ", zstr_(@ctx[t].filepath))
 
@@ -1401,8 +1406,8 @@ repeat
                ctx[t].filepath[0] := 0
                str.append_str(@ctx[t].filepath,string("index.htm"))
 
-           if str.instr(@ctx[t].filepath,string("STATS.JS")) == 0
-             ctx[t].fh := -1                          ' Home page stats poll: built in RAM, skip the SD lookup
+           if str.instr(@ctx[t].filepath,string("STATS.JS")) == 0 or netreboot
+             ctx[t].fh := -1                          ' Home page stats poll or reboot redirect: built in RAM, skip the SD lookup
            else
              ctx[t].fh := sd.openFileRead(@ctx[t].filepath)
            if ctx[t].fh >= 0
@@ -1468,7 +1473,9 @@ repeat
                   TASKNEXT()
                 sd.closeFileHandle(ctx[t].fh)
            else
-                if str.instr(@ctx[t].filepath,string(".JS")) <> -1
+                if netreboot
+                   netredirect()                      ' 303 to reboot.htm in place of net.htm (feature 81)
+                elseif str.instr(@ctx[t].filepath,string(".JS")) <> -1
                    bytemove(@ctx[t].webbuff,resp_404_ptr,strsize(resp_404_ptr))
                    ctx[t].rdsize :=  strsize(resp_404_ptr)
                    if str.instr(@ctx[t].filepath,string("STATS.JS")) == 0
@@ -1480,11 +1487,11 @@ repeat
                    if str.instr(@ctx[t].filepath,string("NET.JS")) <> -1
                       netjs()
                    if str.instr(@ctx[t].filepath,string("E131.JS")) <> -1
-                      e131js()
+                      e131js(socket)
                    if str.instr(@ctx[t].filepath,string("DDP.JS")) <> -1
                       ddpjs()
                    if str.instr(@ctx[t].filepath,string("OUTPUT.JS")) <> -1
-                      outputjs()
+                      outputjs(socket)
                    if str.instr(@ctx[t].filepath,string("CONFIG.JS")) <> -1
                       configjs()
                    if str.instr(@ctx[t].filepath,string("UPGRADE.JS")) <> -1
@@ -1559,6 +1566,24 @@ pub netpost() | t
     SPEEDDUPLEX := str2dec(@ctx[t].readbuffer + str.instr(@ctx[t].readbuffer,string("SD="))+ 3, 1)
     SCREENTIMEOUT := str2dec(@ctx[t].readbuffer + str.instr(@ctx[t].readbuffer,string("DTO="))+ 4, 5)
     writeconfig()
+
+pub netredirect() | t, i
+'' Network page saved with "Reboot after saving" (feature 81): answer the POST with a
+'' 303 to reboot.htm instead of net.htm. The Location is relative, so the browser stays on
+'' the current address until the reset; reboot.htm then goes to the address passed here.
+  t := TASKID()
+  ctx[t].webbuff[0] := 0
+  str.append_str(@ctx[t].webbuff, string("HTTP/1.1 303 See Other", $0D, $0A, "Location: reboot.htm?ip="))
+  repeat i from 0 to 3
+    str.append_str(@ctx[t].webbuff, str.dec(IPADDRESS[i], -1))
+    if i < 3
+      str.append_str(@ctx[t].webbuff, string("."))
+  str.append_str(@ctx[t].webbuff, string("&host="))
+  str.append_str(@ctx[t].webbuff, @HOSTNAME)
+  str.append_str(@ctx[t].webbuff, string("&dhcp="))
+  str.append_str(@ctx[t].webbuff, str.dec((DHCP <> 0) ? 1 : 0, -1))
+  str.append_str(@ctx[t].webbuff, string($0D, $0A, "Content-Length: 0", $0D, $0A, "Connection: close", $0D, $0A, $0D, $0A))
+  ctx[t].rdsize := strsize(@ctx[t].webbuff)
 
 pub writeconfig() | handle, written
 
@@ -1662,7 +1687,7 @@ pub e131post() | t, output, ei, eti, u , uascii
     ei := 0
     eti := 0
     'Populate tE131CONFIG with configured pin/universe/pixelcount/pixelbuffer records in the E131CONFIG structure until we come to the current output.
-    repeat until (E131CONFIG[ei] >= output) or (E131CONFIG[ei] == 0)
+    repeat until ei >= 432 or (E131CONFIG[ei] >= output) or (E131CONFIG[ei] == 0)
       'Move 4 longs from the E1.31 config structure to the temp structure, before the output is found or end of structure is detected.
       'No idea why I am doing ei*4, maybe because longs?
       longmove(@tE131CONFIG+(ei*4),@E131CONFIG+(ei*4),4)
@@ -1678,7 +1703,7 @@ pub e131post() | t, output, ei, eti, u , uascii
     str.append_str(@pcnt,string("="))
 
     'Look in the read buffer until the location of the current eutmp (ie "U1=", "U2=", etc) is found and repeat the code block. Stop if it cannot be found.
-    repeat until str2dec(@ctx[t].readbuffer + str.instr(@ctx[t].readbuffer,@eutmp)+ 3, 6) == 0
+    repeat until ei >= 432 or str2dec(@ctx[t].readbuffer + str.instr(@ctx[t].readbuffer,@eutmp)+ 3, 6) == 0   ' 108 universes max; the rest are dropped
       ' Set the output pin in the current location (ei) of tE131CONFIG. This is a many to one relationship with the pin in the pixelbuffer.
       tE131CONFIG[ei] := output
 
@@ -1713,7 +1738,7 @@ pub e131post() | t, output, ei, eti, u , uascii
 
  '   ei := ei - 4
     ' Copy any remaining records in the E1.31 structure to @tE131CONFIG
-    repeat until (E131CONFIG[eti] == 0) or eti >= 432
+    repeat until (E131CONFIG[eti] == 0) or eti >= 432 or ei >= 432
         longmove(@tE131CONFIG+(ei*4),@E131CONFIG+(eti*4),4)
         eti := eti + 4
         ei := ei + 4
@@ -1734,7 +1759,7 @@ pub e131post() | t, output, ei, eti, u , uascii
       W6100.stopfastrx()
       startrx()
 
-pub e131js() | t, output, u, ei, type
+pub e131js(socket) | t, output, u, ei, type, o, n
 
   t := TASKID()
 ' Set output
@@ -1767,7 +1792,7 @@ pub e131js() | t, output, u, ei, type
        str.append_str(@ctx[t].webbuff, string("';"))
        tmpfilepath[0] := 0
 
-   repeat until E131CONFIG[ei] == 0
+   repeat until ei >= 432 or E131CONFIG[ei] == 0
       if E131CONFIG[ei] == output
 
 
@@ -1801,7 +1826,7 @@ pub e131js() | t, output, u, ei, type
    ei := 1
 
    str.append_str(@ctx[t].webbuff, string($0D, $0A, "const e131set = new Map(["))
-   repeat until E131CONFIG[ei] == 0
+   repeat until ei >= 432 or E131CONFIG[ei] == 0
     if E131CONFIG[ei-1] <> output
       str.append_str(@ctx[t].webbuff, string("['"))
       str.append_str(@ctx[t].webbuff,str.dec(E131CONFIG[ei],-1))
@@ -1809,7 +1834,7 @@ pub e131js() | t, output, u, ei, type
       str.append_str(@ctx[t].webbuff,str.dec(E131CONFIG[ei-1],-1))
       str.append_str(@ctx[t].webbuff, string("']"))
       ei := ei + 4
-       if E131CONFIG[ei] <> 0
+       if ei < 432 and E131CONFIG[ei] <> 0
          str.append_str(@ctx[t].webbuff, string(","))
     else
       ei := ei + 4
@@ -1840,6 +1865,43 @@ pub e131js() | t, output, u, ei, type
    str.append_str(@ctx[t].webbuff, string($0D, $0A, "document.getElementById('logo').innerHTML += '</DIV><DIV style=\'font-size: 15px; font-weight: bold;\'>"))
    str.append_str(@ctx[t].webbuff, @HOSTNAME)
    str.append_str(@ctx[t].webbuff, string(".local</DIV>';"))
+
+' Universe map for the Input Settings page (feature 79). Sent one output at a time
+' with httpflush, so webbuff never holds more than one output's universes.
+   if type <> 2
+     str.append_str(@ctx[t].webbuff, string($0D, $0A, "const e131max="))
+     str.append_str(@ctx[t].webbuff, str.dec(PIXBUF_SIZE / 3, -1))
+     str.append_str(@ctx[t].webbuff, string(";", $0D, $0A, "const e131dmx="))
+     str.append_str(@ctx[t].webbuff, str.dec(DMXENABLED, -1))
+     str.append_str(@ctx[t].webbuff, string(";", $0D, $0A, "const e131map=[];"))
+     httpflush(socket)
+     repeat o from 1 to 28
+       n := 0
+       ei := 0
+       repeat while ei < 432 and E131CONFIG[ei] <> 0
+         if E131CONFIG[ei] == o and E131CONFIG[ei+1] <> 0 and E131CONFIG[ei+2] <> 0
+           if n == 0
+             str.append_str(@ctx[t].webbuff, string($0D, $0A, "e131map.push(["))
+             str.append_str(@ctx[t].webbuff, str.dec(o, -1))
+             str.append_str(@ctx[t].webbuff, string(",'"))
+             tmpfilepath[0] := 0
+             singlequoteescape(@OUTPUTNAME[o-1].namefield, @tmpfilepath)
+             str.append_str(@ctx[t].webbuff, @tmpfilepath)
+             tmpfilepath[0] := 0
+             str.append_str(@ctx[t].webbuff, string("',["))
+           else
+             str.append_str(@ctx[t].webbuff, string(","))
+           str.append_str(@ctx[t].webbuff, string("["))
+           str.append_str(@ctx[t].webbuff, str.dec(E131CONFIG[ei+1], -1))
+           str.append_str(@ctx[t].webbuff, string(","))
+           str.append_str(@ctx[t].webbuff, str.dec(E131CONFIG[ei+2], -1))
+           str.append_str(@ctx[t].webbuff, string("]"))
+           n++
+         ei := ei + 4
+       if n > 0
+         str.append_str(@ctx[t].webbuff, string("]]);"))
+         httpflush(socket)
+     str.append_str(@ctx[t].webbuff, string($0D, $0A, "e131show();"))
 
    ctx[t].rdsize := strsize(@ctx[t].webbuff)
 
@@ -1998,7 +2060,7 @@ pub outputspost() | t, p
     applytests()      ' Shared with the OLED Pixel Test menu; also restarts the pixel drivers
 '    waitms(3000)
 
-pub outputjs() | t, p, idx
+pub outputjs(socket) | t, p, idx
     t := TASKID()
 ' Zero out buffer
     ctx[t].webbuff[0] := 0
@@ -2066,6 +2128,21 @@ pub outputjs() | t, p, idx
     str.append_str(@ctx[t].webbuff, string($0D, $0A, "document.getElementById('logo').innerHTML += '</DIV><DIV style=\'font-size: 15px; font-weight: bold;\'>"))
     str.append_str(@ctx[t].webbuff, @HOSTNAME)
     str.append_str(@ctx[t].webbuff, string(".local</DIV>';"))
+
+' Output names under each number (feature 80). Streamed: send what is built so far, then
+' one output at a time, so webbuff never holds more than one output's name.
+    httpflush(socket)
+    repeat p from 0 to 27
+      if byte[@OUTPUTNAME[p].namefield] <> 0
+        tmpfilepath[0] := 0
+        singlequoteescape(@OUTPUTNAME[p].namefield, @tmpfilepath)
+        str.append_str(@ctx[t].webbuff, string($0D, $0A, "setname("))
+        str.append_str(@ctx[t].webbuff, str.dec(p + 1, -1))
+        str.append_str(@ctx[t].webbuff, string(",'"))
+        str.append_str(@ctx[t].webbuff, @tmpfilepath)
+        str.append_str(@ctx[t].webbuff, string("');"))
+        tmpfilepath[0] := 0
+        httpflush(socket)
 
     ctx[t].rdsize := strsize(@ctx[t].webbuff)
     debug(zstr(@ctx[t].webbuff))
@@ -2727,7 +2804,7 @@ pub dmxbufferaddr() : dmxbuffer | ei
    if PROTOCOL == PROTO_DDP
      return ddpdmxbase       ' DDP layout: 4 x 510-byte DMX buffers after the pixel outputs
    ei := 0
-   repeat until E131CONFIG[ei] == 0
+   repeat until ei >= 432 or E131CONFIG[ei] == 0
       if E131CONFIG[ei] == 25
         debug(udec(E131CONFIG[ei+3]))
         return E131CONFIG[ei+3]

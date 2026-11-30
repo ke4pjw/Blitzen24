@@ -86,6 +86,11 @@
 </TABLE>
 				<button TYPE="SUBMIT" Name="Save" Value="Save" >Save</button>
 			</FORM> 
+<TABLE ID="MAP">
+<TR><TD colspan="5" style="font-weight:bold">Universe map</TD></TR>
+<TR><TD>Output</TD><TD>Name</TD><TD>Universe</TD><TD>Pixels</TD><TD>Channels</TD></TR>
+</TABLE>
+			<p ID="e131total"></p>
 		<BR><BR>
 		</main>
 <!--		<aside>
@@ -128,6 +133,56 @@ function tableRowHide(secId)
 	{
 	document.getElementById(secId).style.display = 'None';
 	}
+
+// Called from e131.js (feature 79): read-only universe map of every configured output.
+// e131map is [[output, name, [[universe, pixels], ...]], ...] in output order.
+// With DMX on, output 25's universes are DMX outputs 1-4 and pixel outputs 26-28 are hidden (same rule as the DDP map).
+function e131show() {
+	const thisout = parseInt(urlParams.get('output')) || 1;
+	const map = document.getElementById('MAP');
+	const fmt = (n) => n.toLocaleString('en-US');
+	let pix = 0, univ = 0;
+	if (!e131map.some(e => e[0] == thisout)) {   // list the output being edited even before it has a universe
+		e131map.push([thisout, document.getElementById('ON').value, []]);
+		e131map.sort((a, b) => a[0] - b[0]);
+	}
+	for (const e of e131map) {
+		const o = e[0], us = e[2];
+		if (e131dmx == 1 && o > 25) { continue; }
+		const dmx = (e131dmx == 1 && o == 25);
+		let sum = 0;
+		const first = map.rows.length;
+		for (let k = 0; k < us.length; k++) {
+			const r = map.insertRow(-1);
+			r.insertCell(-1).textContent = dmx ? ('DMX ' + (k + 1)) : (k == 0 ? o : '');
+			r.insertCell(-1).textContent = (!dmx && k == 0) ? e[1] : '';
+			r.insertCell(-1).textContent = us[k][0];
+			r.insertCell(-1).textContent = dmx ? '' : fmt(us[k][1]);
+			r.insertCell(-1).textContent = dmx ? '512' : '';
+			if (!dmx && us[k][1] < 170 && k < us.length - 1) { r.style.background = 'LightYellow'; r.title = 'Short universe in the middle of the output'; }
+			sum += us[k][1];
+			univ++;
+		}
+		if (!dmx) {
+			if (us.length == 0) {
+				const r = map.insertRow(-1);
+				r.insertCell(-1).textContent = o;
+				r.insertCell(-1).textContent = e[1];
+				r.insertCell(-1).textContent = 'none';
+				r.insertCell(-1); r.insertCell(-1);
+			}
+			const r = map.insertRow(-1);
+			r.insertCell(-1);
+			r.insertCell(-1).textContent = 'Total';
+			r.insertCell(-1);
+			r.insertCell(-1).textContent = fmt(sum);
+			r.insertCell(-1).textContent = fmt(sum * 3);
+			pix += sum;
+		}
+		if (o == thisout) { for (let i = first; i < map.rows.length; i++) { map.rows[i].style.fontWeight = 'bold'; } }
+	}
+	document.getElementById('e131total').textContent = 'Pixels in use: ' + fmt(pix) + ' of ' + fmt(e131max) + ' (' + fmt(pix * 3) + ' channels). Universes in use: ' + univ + '. Highlighted rows are short universes in the middle of an output.';
+}
 
 // Below Function Executes On Form Submit
 function ValidationEvent() {

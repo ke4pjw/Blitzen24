@@ -46,6 +46,14 @@
 </body><script>
 var rbt = setTimeout(myURL, 15000);
       function myURL() {
+          // After "Reboot after saving" on the Network page, follow the controller to its new address
+          const p = new URLSearchParams(window.location.search);
+          if (p.has('host')) {
+              let dest = p.get('ip');
+              if (window.location.hostname.endsWith('.local') || p.get('dhcp') == '1') { dest = p.get('host') + '.local'; }
+              document.location.href = 'http://' + dest + '/';
+              return;
+          }
           document.location.href = 'http://' + window.location.hostname + '/configs.htm';
       }
 </script>
