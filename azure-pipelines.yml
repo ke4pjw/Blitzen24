@@ -66,13 +66,43 @@ steps:
   # ---- mirror the ADO project wiki to the GitHub wiki ----
   # ADO wiki pages link with a leading "/" and keep images in /.attachments.
   # GitHub wiki links are relative, so the links are rewritten, images move
-  # to images/, the ADO-only [[_TOC_]] macro is dropped, and a _Sidebar.md
+  # to images/, the ADO-only [[_TOC_]] macro becomes a Contents list, and a _Sidebar.md
   # is built from the ADO page order.
   - script: |
       set -euo pipefail
       git -c core.autocrlf=false clone -q --depth 1 -b wikiMaster "https://griswoldfx.visualstudio.com/Blitzen%2024/_git/Blitzen-24.wiki" ado-wiki
       git clone -q "https://$(GITHUB_PAT)@github.com/ke4pjw/Blitzen24.wiki.git" gh-wiki
       src=ado-wiki; dst=gh-wiki
+
+      # [[_TOC_]] is ADO-only. Replace it with a Contents list that links to the page's
+      # headings, using GitHub's heading anchors (lowercase, punctuation dropped, spaces
+      # to hyphens, -1, -2 for repeats). Code fences are skipped.
+      toc_pl='
+        local $/; my $t = <STDIN>;
+        if ($t =~ /^\[\[_TOC_\]\][ \t]*\r?$/m) {
+          my (@h, %seen, $fence);
+          for my $l (split /\n/, $t) {
+            if ($l =~ /^[ \t]*(```|~~~)/) { $fence = !$fence; next }
+            next if $fence;
+            next unless $l =~ /^(#{1,6})[ \t]+(.+?)[ \t#]*\r?$/;
+            my ($lvl, $txt) = (length $1, $2);
+            $txt =~ s/\[([^\]]*)\]\([^)]*\)/$1/g;
+            $txt =~ s/[`*]//g;
+            my $s = lc $txt;
+            $s =~ s/[^\p{L}\p{M}\p{N}_\- ]//g;
+            $s =~ s/ /-/g;
+            my $a = $s; my $n = 0;
+            while ($seen{$a}) { $n++; $a = "$s-$n" }
+            $seen{$a} = 1;
+            push @h, [$lvl, $txt, $a];
+          }
+          my $min = 6; for (@h) { $min = $_->[0] if $_->[0] < $min }
+          my $toc = join "", "**Contents**\n\n",
+            map { ("  " x ($_->[0] - $min)) . "- [$_->[1]](#$_->[2])\n" } @h;
+          $t =~ s/^\[\[_TOC_\]\][ \t]*\r?\n?/$toc/m;
+        }
+        print $t;
+      '
 
       # start from an empty GitHub wiki tree (keep .git), so deleted pages disappear too
       find "$dst" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
@@ -83,15 +113,15 @@ steps:
         cp -r "$src/.attachments/." "$dst/images/"
       fi
 
-      # pages: drop [[_TOC_]], rewrite attachment and page links
+      # pages: build the Contents list, rewrite attachment and page links
       find "$src" -name '*.md' -not -path '*/.git/*' | while read -r f; do
         rel="${f#$src/}"
         mkdir -p "$dst/$(dirname "$rel")"
-        sed -E \
+        perl -CSD -e "$toc_pl" < "$f" | sed -E \
           -e '/^\[\[_TOC_\]\][[:space:]]*$/d' \
           -e 's#\]\(/\.attachments/#](images/#g' \
           -e 's#\]\(/([^)]*)\)#](\1)#g' \
-          "$f" > "$dst/$rel"
+          > "$dst/$rel"
       done
 
       # sidebar in the ADO page order (.order is CRLF, with no newline after the last page)
