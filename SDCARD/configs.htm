@@ -33,10 +33,25 @@
 		</div>
 		<div>
 			Upload Configuration File<br>
-  			<FORM METHOD="POST" ACTION="configs.htm" enctype="multipart/form-data">
-				<input type="file" Name="config" id="config"  accept=".cfg">
-				<button TYPE="SUBMIT" Name="Upload" Value="Upload">Upload</button>
+  			<FORM METHOD="POST" ACTION="configs.htm" enctype="multipart/form-data" autocomplete="off" style="display: flex; flex-direction: column; align-items: center;">
+				<!-- #89: the checkbox must stay before the file input in the source, so the browser sends it first; CSS order shows it below. -->
+				<label style="order: 1; font-size: 12px; cursor: pointer;"><input type="checkbox" Name="netcfg" id="netcfg" value="1" onclick="netwarn(this)" style="cursor: pointer;"> Overwrite Network Config</label>
+				<div><input type="file" Name="config" id="config"  accept=".cfg" style="cursor: pointer;">
+				<button TYPE="SUBMIT" Name="Upload" Value="Upload" style="cursor: pointer;">Upload</button></div>
 			</FORM> 
+			<style>#config::file-selector-button { cursor: pointer; }</style>
+			<script>
+			// #89: off on every page load; ticking it needs a confirm.
+			document.getElementById('netcfg').checked = false;
+			function netwarn(cb) {
+				if (cb.checked && !confirm('WARNING: this replaces the network settings on this controller with the ones in the uploaded file:\n' +
+					'- MAC Address\n- IP Address\n- Subnet Mask\n- Gateway\n- DHCP\n- DNS Server\n- Speed/Duplex\n- Hostname\n\n' +
+					'Only use this when restoring this controller from its own backup, or when replacing a failed controller. ' +
+					'If the file came from another controller that is still on the network, both controllers will have the same MAC Address, IP Address and Hostname, and neither will work reliably.\n\n' +
+					'Click OK to overwrite the network settings, or Cancel to keep this controller\'s settings.'))
+					cb.checked = false;
+			}
+			</script>
 		</div>
                 <div id="version">
 		</div>
@@ -54,7 +69,7 @@
 	</section>
 
 	<footer>
-		<p>&copy; 2022 GriswoldFX. This is free software licensed under the MIT license. Visit <a HREF="http://www.griswoldfx.com">GriswoldFX.com</A> for more infromation.</p>
+		<p>&copy; 2022 GriswoldFX. This is free software licensed under the MIT license. Visit <a HREF="http://www.griswoldfx.com">GriswoldFX.com</A> for more information.</p>
 <p> Template by <a href="https://html5-templates.com/" target="_blank" rel="nofollow">HTML5 Templates</a></p>
 	</footer>
 

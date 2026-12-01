@@ -1603,8 +1603,9 @@ pub writeconfig() | handle, written
 
       debug("Unable to write config. Aborting.", $0D, $0A)
       abort
-pub configspost(socket) | t, length, startpoint, datarxed, bpos, qc, cpysize
+pub configspost(socket) | t, length, startpoint, datarxed, bpos, qc, cpysize, netall, netsave[14]
     t := TASKID()
+    netall := false                     ' #89: true when "Overwrite Network Config" is ticked
     boundary[0] := 0
 
     if str.instr(@ctx[t].readbuffer,string("boundary=")) <> -1
@@ -1618,6 +1619,9 @@ pub configspost(socket) | t, length, startpoint, datarxed, bpos, qc, cpysize
       qc := 0
       repeat until startpoint > 27 or qc > 4
         qc++
+        ' #89: the checkbox comes before the file in the form, so its part arrives first
+        if inbin(@ctx[t].readbuffer, string("name=", $22, "netcfg", $22), ctx[t].psize) <> -1
+          netall := true
         startpoint := inbin(@ctx[t].readbuffer,string("Content-Type: application/octet-stream", $0D, $0A, $0D, $0A), ctx[t].psize) + 42
         if  startpoint == 41
           startpoint := inbin(@ctx[t].readbuffer,string("Content-Type: image/jpeg", $0D, $0A, $0D, $0A), ctx[t].psize) + 28
@@ -1635,6 +1639,8 @@ pub configspost(socket) | t, length, startpoint, datarxed, bpos, qc, cpysize
       ' 2.6.1: clear the appended config block first, so an older (shorter) file can't leave
       ' stale DDP settings behind, and never copy past ENDOFCONFIG.
       longfill(@PROTOCOL, 0, 65)
+      if not netall
+        netcopy(@netsave, false)        ' #89: save this controller's network settings
       bytemove(@PIXELCONFIG, @ctx[t].readbuffer + startpoint, datarxed <# ((@ENDOFCONFIG + 3) - @PIXELCONFIG + 1)) ' Copy 1st packet of uploaded config into memory
       debug("Data size: ", udec_(datarxed))
       debug($0D, $0A)
@@ -1659,8 +1665,29 @@ pub configspost(socket) | t, length, startpoint, datarxed, bpos, qc, cpysize
                bytemove(@PIXELCONFIG + startpoint, @ctx[t].readbuffer, cpysize <# (((@ENDOFCONFIG + 3) - @PIXELCONFIG + 1) - startpoint))
       debug("Total Bytes RXed: ", udec_(datarxed))
       debug($0D, $0A)
+      if not netall
+        netcopy(@netsave, true)         ' #89: put them back over the uploaded ones
 '      waitms(3000)
 '      waitms(3000)
+
+PRI netcopy(p_buf, restore)
+'' #89: copy this controller's network settings to p_buf (56 bytes), or back from it when restore is true.
+'' Field by field, by name: the network settings aren't contiguous in the config block.
+  netfield(p_buf,      @MACADDRESS,   6, restore)
+  netfield(p_buf + 6,  @IPADDRESS,    4, restore)
+  netfield(p_buf + 10, @SUBNETMASK,   4, restore)
+  netfield(p_buf + 14, @GATEWAY,      4, restore)
+  netfield(p_buf + 18, @DHCP,         1, restore)
+  netfield(p_buf + 19, @DNS,          4, restore)
+  netfield(p_buf + 23, @SPEEDDUPLEX,  1, restore)
+  netfield(p_buf + 24, @HOSTNAME,    32, restore)
+
+PRI netfield(p_buf, p_var, n, restore)
+  if restore
+    bytemove(p_var, p_buf, n)
+  else
+    bytemove(p_buf, p_var, n)
+
 pub e131post() | t, output, ei, eti, u , uascii
     t := TASKID()
     longfill(@tE131CONFIG,0,432) ' Clean up the tmp space
