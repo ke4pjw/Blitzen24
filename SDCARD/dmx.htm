@@ -28,6 +28,8 @@
 	</section>
 	<section id="pageContent">
 		<main role="main">
+			<!-- E1.31 mode only (ddpmode() hides it). Plain English here also stops Edge from guessing the page is French. -->
+			<P ID="E131NOTE" style="margin-bottom: 10px;">Use this page to send DMX-512 to lights on the Quad DMX Port. For each DMX output, enter the E1.31 universe it should listen to, then tick DMX Enabled and click Save. To keep the change after a reboot, go to Configs and save the running configuration.</P>
 			<FORM METHOD="POST" onsubmit='return ValidationEvent()'>
 				<INPUT TYPE="hidden" ID="output" NAME="output" VALUE="25">
 <TABLE ID="E131">
@@ -83,6 +85,7 @@ function dmxrange(i) {
 function ddpmode(m) {
 	isddp = true;
 	document.getElementById('E131').style.display = 'None';
+	document.getElementById('E131NOTE').style.display = 'None';
 	document.getElementById('DDPDMX').style.display = '';
 	document.getElementById('DDPNOTE').style.display = '';
 	for (let i = 1; i < 5; i++) {
