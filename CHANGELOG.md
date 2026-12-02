@@ -7,6 +7,22 @@ How this history was put together:
 - **2.6.x** comes from detailed commit messages.
 - **Earlier releases** are reconstructed from the version string and code at each release branch, the work items closed before each branch, and the commit messages that describe a change. Many early commits are just "Updated N files", so a few items are placed by closing date. Those are marked "closed with this release".
 
+## 2.6.8 (Rocklin): 2026-12-02
+
+Release build. Everything here was tested as 2.6.8 Dev on the bench and on the Dev upgrade channel.
+
+- **Universe map on the Input Settings page (E1.31)** [#79]: `e131.htm` shows a read-only Universe map below the form, like the DDP channel map. It lists every output's universes and channels, a total per output, and a footer with the pixels used out of the maximum. Short universes are highlighted and the output being edited is in bold. With DMX on, DMX 1–4 show as 512-channel rows. The map is streamed by `e131.js`, one output per flush.
+- **Output names on the Outputs page** [#80]: each output's name is shown. Names over 14 characters are shortened with "...", and the full name shows on hover.
+- **Reboot after saving on the Networking page** [#81]: a new checkbox reboots the controller after a network save. The browser follows it to its new address (hostname.local with DHCP or a .local name, otherwise the IP).
+- **Reboot Controller link on the Configs page** [#82], with a confirmation.
+- **Universe table bounds** [#83]: the universe table holds 108 universes. Filling it used to write past the end of the table, and could overwrite the subnet, gateway and DNS. Saves now stop at the limit, and universes past 108 are dropped.
+- **Overwrite Network Config checkbox on config upload** [#89]: uploading another controller's config on the Configs page no longer copies its network settings (MAC address, IP, subnet, gateway, DHCP, DNS, speed/duplex and hostname). Ticking the box, off by default, copies them too, after a warning that lists the fields.
+- **Web page text** [#90]:
+  - The footer typo "infromation" is fixed on 9 pages.
+  - The Home page's Outputs card is rewritten, and a new DMX card names the Quad DMX Port.
+  - The Input Stats labels read "Decodes:" and "Drops:".
+- **DMX page no longer offered for translation** [#91]: Edge decided the DMX page was French and offered to translate it. A short English instruction line at the top of the page (E1.31 mode) fixes the language detection. Translation is not blocked.
+
 ## 2.6.7 (Rocklin): 2026-11-13
 
 - **SD card reset before every reboot** [#78]: some SD card brands would not boot after a firmware update or a Reboot until the card was power cycled. The P2 resets but the card keeps its power, so it stayed in the state the SD driver left it in, and the boot ROM could not start it.
