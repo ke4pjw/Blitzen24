@@ -4,7 +4,7 @@ The Blitzen 24 is a 24-port pixel controller for E1.31 (sACN) and DDP, built on 
 [![Video Example](http://i3.ytimg.com/vi/Dj3J5ynzC24/hqdefault.jpg)](https://youtu.be/Dj3J5ynzC24)
 
 # Current State
-The current release is **Blitzen 24 Edge 2.6.6 (Rocklin)**. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
+The current release is **Blitzen 24 Edge 2.6.8 (Rocklin)**. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 Evaluation boards are available. Please contact me at ttrapp at ieee dot org if you would like to purchase one.
 
