@@ -1,7 +1,7 @@
 {Spin2_v45}
 {
 *******************************************************
-* Blitzen 24 Edge Ver 2.6.8 (Rocklin)  12/02/2026     *
+* Blitzen 24 Edge Ver 2.6.9 (Rocklin) Dev 12/02/2026  *
 *******************************************************
 
 LICENSE TERMS
@@ -27,6 +27,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 }
 #pragma exportdef SD_INCLUDE_DEFRAG
+#pragma exportdef SD_INCLUDE_RAW         ' testCMD13() for the watchdog's SD health check (feature 93)
 '#pragma exportdef SD_INCLUDE_REGISTERS
 CON
     _xtlfreq = 20_000_000
@@ -154,6 +155,10 @@ VAR
         long ptwake             ' TRUE if the current press woke the display or began on another screen (it does nothing else)
         long ptheld             ' TRUE once the current press has been held long enough to stop all tests
         long ptdirty            ' TRUE when the Pixel Test screen needs a redraw
+        ' SD card health check (feature 93); used only by the watchdog cog
+        long sdfail             ' CMD13 checks failed in a row
+        long sderror            ' TRUE while the card is in error: SD icon shown, remount retried
+        long sdretry            ' GETSEC() of the last remount attempt
         long dot
         byte servername[256]
         byte serverip[4]
@@ -210,7 +215,7 @@ OBJ
         sdr: "sdrelease"              ' Resets and releases the SD card before a reboot (bug 78)
 
 PUB main() | i, j, handle, fsize, merr
-  str.append_str(@buildver, String("Blitzen 24 Edge 2.6.8 (Rocklin)"))
+  str.append_str(@buildver, String("Blitzen 24 Edge 2.6.9 (Rocklin) Dev"))
   resp_ptr     := String("HTTP/1.1 200 OK", $0D, $0A, "Content-Type: text/html", $0D, $0A, "Connection: close", $0D, $0A, $0D, $0A)
   resp_css_ptr := String("HTTP/1.1 200 OK", $0D, $0A, "Content-Type: text/css",$0D, $0A, "Cache-Control: max-age=604800", $0D, $0A, "Connection: close", $0D, $0A, $0D, $0A)
   resp_jpg_ptr := String("HTTP/1.1 200 OK", $0D, $0A, "Cache-Control: max-age=604800", $0D, $0A,  "Content-Type: image/jpeg", $0D, $0A, "Connection: close", $0D, $0A, $0D, $0A)
@@ -672,6 +677,8 @@ pub watchdogcog() | time1,time2,lt, t, ev, last, now, check, counts, dnscounter,
  qe.start(54, 53, 55, TRUE, 1, 1, PG_LAST)
  last := 1
  repeat
+    if sdcheck()                        ' SD card in error (feature 93): keep the display on for the whole failure
+      lt := 0
     lt++
     if SCREENTIMEOUT <> 0 and lt > SCREENTIMEOUT
       OLED.ssd1331_command(OLED.SSD1331_CMD_DISPLAYOFF)
@@ -690,14 +697,15 @@ pub watchdogcog() | time1,time2,lt, t, ev, last, now, check, counts, dnscounter,
       alt := not alt                    ' alt only blinks the OLED receive icon (statsmenu)
 
 '    qrcodemenu()
-    case last
-     1: statsmenu()
-     2: qrcodemenu()
-     3: vermenu()
-     PG_NETWORK: netmenu()
-     PG_PIXELTEST:                         ' Pixel Test screen redraws only after input
-       if ptdirty
-         ptdraw()
+    ifnot sderror                         ' The SD error icon replaces the page until the card is remounted
+      case last
+       1: statsmenu()
+       2: qrcodemenu()
+       3: vermenu()
+       PG_NETWORK: netmenu()
+       PG_PIXELTEST:                         ' Pixel Test screen redraws only after input
+         if ptdirty
+           ptdraw()
 
     time1 := GETSEC()
     repeat while time1 == GETSEC()
@@ -713,10 +721,11 @@ pub watchdogcog() | time1,time2,lt, t, ev, last, now, check, counts, dnscounter,
           elseif last == PG_PIXELTEST and not ptwake and not ptheld and GETMS() - ptdown >= 1500
             ptheld := true
             ptalloff()
-            ptlist()
+            ifnot sderror                  ' The SD error icon stays up (feature 93)
+              ptlist()
           OLED.ssd1331_command(OLED.SSD1331_CMD_DISPLAYON)
           lt := 0
-      elseif ptbtn == 1 and last == PG_PIXELTEST and not ptwake and not ptheld
+      elseif ptbtn == 1 and last == PG_PIXELTEST and not ptwake and not ptheld and not sderror
           ptpress()
       ptbtn := b
       if ptmode <> 0                       ' Choosing: the knob moves the selection, not the page
@@ -728,7 +737,8 @@ pub watchdogcog() | time1,time2,lt, t, ev, last, now, check, counts, dnscounter,
       if (now <> last)
           if last == PG_PIXELTEST          ' Leaving the Pixel Test screen stops all tests
             ptleave()
-          OLED.clearDisplay()
+          ifnot sderror                    ' The SD error icon stays up; the new page shows after the remount
+            OLED.clearDisplay()
           OLED.ssd1331_command(OLED.SSD1331_CMD_DISPLAYON)
           last := now
           ptdirty := true
@@ -748,6 +758,76 @@ pub watchdogcog() | time1,time2,lt, t, ev, last, now, check, counts, dnscounter,
 }
 '    debug(zstr_(String("Updated")))
 '    OLED.HEX(bgtmp[0],2)
+
+pub sdcheck() : inerror | r
+'' SD card health check (feature 93), once per pass of the watchdog loop; watchdog cog only.
+'' CMD13 asks the card for its status ($0000 = OK). Three failures in a row show the SD error
+'' icon and remount the card (unmount, then mount: the mount's card init includes CMD0); a
+'' failed mount is retried every 5 s. No reset, no reboot. Returns TRUE while in error, so the
+'' watchdog keeps the display on.
+    if sderror
+      if GETSEC() - sdretry >= 5
+        sdremount()
+      return sderror
+    if sd.cardWarnings() & sd.CW_CMD13_UNRELIABLE   ' This card's CMD13 answers can't be trusted: no check
+      sdfail := 0
+      return false
+    r := sd.testCMD13()
+    if r == 0
+      sdfail := 0
+      return false
+    debug("SD check: CMD13 R2 ", uhex_word_(r), ", ", udec_(sdfail + 1), " in a row")
+    if ++sdfail < 3
+      return false
+    sderror := true
+    if ptmode <> 0                                   ' Leave port/color choosing without redrawing the list
+      ptmode := 0
+      qe.set(PG_PIXELTEST)
+    OLED.ssd1331_command(OLED.SSD1331_CMD_DISPLAYON) ' Same as turning or pressing the encoder
+    sdicon()
+    r := sd.unmount()
+    debug("SD check: unmount ", sdec_(r))
+    sdremount()
+    return sderror
+
+pub sdremount() | r
+'' One remount attempt (feature 93). On success the icon goes and the selected page is redrawn.
+    sdretry := GETSEC()
+    r := sd.mount(SD_CS, SD_MOSI, SD_MISO, SD_SCK)
+    debug("SD check: mount ", sdec_(r), ", card warnings ", uhex_byte_(sd.cardWarnings()))
+    if r == 0
+      sderror := false
+      sdfail := 0
+      OLED.clearDisplay()
+      ptdirty := true
+
+pub sdicon() | i, s
+'' SD error icon (feature 93): a gray SD card with gold contacts and a red X on the left,
+'' a large red "SD" and a white "ERROR" on the right. Drawn once when the error starts.
+    OLED.clearDisplay()
+    OLED.boxFillOn()
+    ' box() sends 8-bit color levels but the SSD1331 keeps only 6 bits, so OLED.LightGrey
+    ' comes out nearly black. $EF7D lands at about 47 of 63 on each channel: a bright gray.
+    OLED.box(6, 8, 36, 56, $EF7D, $EF7D)                          ' Card body
+    waitms(1)
+    repeat i from 0 to 7                                          ' Cut the top-right corner
+      OLED.line(29 + i, 8 + i, 36, 8 + i, OLED.Black)
+      waitms(1)
+    repeat i from 0 to 3                                          ' Gold contacts
+      OLED.box(9 + i * 5, 11, 11 + i * 5, 18, OLED.Orange, OLED.Orange)
+      waitms(1)
+    OLED.boxFillOff()
+    repeat i from -1 to 1                                         ' Red X, 3 pixels thick
+      OLED.line(10 + i, 30, 32 + i, 52, OLED.Red)
+      waitms(1)
+      OLED.line(32 + i, 30, 10 + i, 52, OLED.Red)
+      waitms(1)
+    OLED.write16x32Char("S", 50, 8, OLED.Red, OLED.Black)
+    OLED.write16x32Char("D", 66, 8, OLED.Red, OLED.Black)
+    s := string("ERROR")
+    repeat i from 0 to 4
+      OLED.write5x7Char(byte[s][i], 46 + i * 8, 46, OLED.White, OLED.Black)
+
 pub qrcodemenu()
     url[0] := 0
     str.append_str(@url,string("http://"))
@@ -1296,7 +1376,7 @@ pub setprotocol(newp)
   if blinkmode <> true and W6100.e131cognum() == 0
     startrx()
 
-pub httpd(port,PM,socket) | t, i, sir, sockbit, firstopen, netreboot
+pub httpd(port,PM,socket) | t, i, sir, sockbit, firstopen, netreboot, sderr
 
   t := TASKID()
   sockbit := 1 << (socket >> 5)  ' SIR bit for this task's socket
@@ -1406,10 +1486,14 @@ repeat
                ctx[t].filepath[0] := 0
                str.append_str(@ctx[t].filepath,string("index.htm"))
 
+           sderr := 0
            if str.instr(@ctx[t].filepath,string("STATS.JS")) == 0 or netreboot
              ctx[t].fh := -1                          ' Home page stats poll or reboot redirect: built in RAM, skip the SD lookup
            else
              ctx[t].fh := sd.openFileRead(@ctx[t].filepath)
+             if ctx[t].fh < 0 and ctx[t].fh <> sd.E_FILE_NOT_FOUND and ctx[t].fh <> sd.E_NOT_A_FILE
+               sderr := ctx[t].fh                     ' SD card or driver error, not a missing file (feature 93)
+               debug("httpd: open ", zstr_(@ctx[t].filepath), " failed ", sdec_(sderr))
            if ctx[t].fh >= 0
 
                 ' Default response header
@@ -1464,12 +1548,14 @@ repeat
                 ' Stream file body from SD in MSS-sized chunks
                 Repeat until sd.tellHandle(ctx[t].fh) == sd.fileSizeHandle(ctx[t].fh) or W6100.isdisconnected(socket) == True
                   if sd.fileSizeHandle(ctx[t].fh) - sd.tellHandle(ctx[t].fh) > ctx[t].mss
-                    sd.readHandle(ctx[t].fh, @ctx[t].webbuff, ctx[t].mss)
-                    W6100.SendData(socket, @ctx[t].webbuff, ctx[t].mss)
+                    ctx[t].rdsize := ctx[t].mss
                   else
                     ctx[t].rdsize := sd.fileSizeHandle(ctx[t].fh) - sd.tellHandle(ctx[t].fh)
-                    sd.readHandle(ctx[t].fh, @ctx[t].webbuff, ctx[t].rdsize)
-                    W6100.SendData(socket, @ctx[t].webbuff, ctx[t].rdsize)
+                  i := sd.readHandle(ctx[t].fh, @ctx[t].webbuff, ctx[t].rdsize)
+                  if i <> ctx[t].rdsize                  ' Read failed or came up short: end the reply, don't resend the old buffer (feature 93)
+                    debug("httpd: read ", zstr_(@ctx[t].filepath), " failed ", sdec_(i))
+                    quit
+                  W6100.SendData(socket, @ctx[t].webbuff, ctx[t].rdsize)
                   TASKNEXT()
                 sd.closeFileHandle(ctx[t].fh)
            else
@@ -1503,9 +1589,13 @@ repeat
                    ' Every page's firmware-generated script carries the unsaved banner
                    if unsaved and str.instr(@ctx[t].filepath,string("STATS.JS")) <> 0 and str.instr(@ctx[t].filepath,string("UPGRADERUN.JS")) == -1 and str.instr(@ctx[t].webbuff,string("404 Not Found")) == -1
                       unsavedbanner()
+                   if sderr and str.instr(@ctx[t].webbuff,string("404 Not Found")) <> -1
+                      sd503(sderr)                    ' Not a firmware-built script, and the SD card failed (feature 93)
                 else
                    if str.instr(@ctx[t].filepath,string("RUNNINGCONFIG.CFG")) <> -1
                       downloadconfig()
+                   elseif sderr
+                      sd503(sderr)                    ' SD card or driver error (feature 93)
                    else
 
                       bytemove(@ctx[t].webbuff,resp_404_ptr,strsize(resp_404_ptr))
@@ -1522,6 +1612,43 @@ repeat
                   W6100.SendData(socket,@ctx[t].webbuff+i,ctx[t].rdsize)
 
            W6100.Disconnect(socket)
+
+
+pub sd503(err) | t
+'' 503 page for an SD card or driver error (feature 93): the requested path, the error code
+'' and its name. Built in this task's webbuff; the caller sends it.
+    t := TASKID()
+    ctx[t].webbuff[0] := 0
+    str.append_str(@ctx[t].webbuff, string("HTTP/1.1 503 Service Unavailable", $0D, $0A, "Connection: close", $0D, $0A, "Content-Type: text/html", $0D, $0A, $0D, $0A))
+    str.append_str(@ctx[t].webbuff, string("<HTML><BODY><H1>SD card error</H1><P>The controller couldn't read /"))
+    str.append_str(@ctx[t].webbuff, @ctx[t].filepath)
+    str.append_str(@ctx[t].webbuff, string(" from the SD card.</P><P>Error -"))
+    str.append_str(@ctx[t].webbuff, str.dec(-err, 0))
+    str.append_str(@ctx[t].webbuff, string(": "))
+    str.append_str(@ctx[t].webbuff, sderrname(err))
+    str.append_str(@ctx[t].webbuff, string("</P></BODY></HTML>", $0D, $0A))
+    ctx[t].rdsize := strsize(@ctx[t].webbuff)
+
+pub sderrname(err) : p
+'' Name of a micro_sd_fat32_fs error code, for the 503 page (feature 93).
+    case err
+      sd.E_TIMEOUT:          p := string("E_TIMEOUT")
+      sd.E_NO_RESPONSE:      p := string("E_NO_RESPONSE")
+      sd.E_BAD_RESPONSE:     p := string("E_BAD_RESPONSE")
+      sd.E_CRC_ERROR:        p := string("E_CRC_ERROR")
+      sd.E_CARD_BUSY:        p := string("E_CARD_BUSY")
+      sd.E_IO_ERROR:         p := string("E_IO_ERROR")
+      sd.E_NO_CARD:          p := string("E_NO_CARD")
+      sd.E_NOT_MOUNTED:      p := string("E_NOT_MOUNTED")
+      sd.E_INIT_FAILED:      p := string("E_INIT_FAILED")
+      sd.E_NOT_FAT32:        p := string("E_NOT_FAT32")
+      sd.E_BAD_CHAIN:        p := string("E_BAD_CHAIN")
+      sd.E_STACK_OVERFLOW:   p := string("E_STACK_OVERFLOW")
+      sd.E_END_OF_FILE:      p := string("E_END_OF_FILE")
+      sd.E_TOO_MANY_FILES:   p := string("E_TOO_MANY_FILES")
+      sd.E_INVALID_HANDLE:   p := string("E_INVALID_HANDLE")
+      sd.E_INVALID_PARAM:    p := string("E_INVALID_PARAM")
+      other:                 p := string("unknown error")
 
 
 pub netpost() | t
