@@ -7,6 +7,17 @@ How this history was put together:
 - **2.6.x** comes from detailed commit messages.
 - **Earlier releases** are reconstructed from the version string and code at each release branch, the work items closed before each branch, and the commit messages that describe a change. Many early commits are just "Updated N files", so a few items are placed by closing date. Those are marked "closed with this release".
 
+## 2.6.9 (Rocklin): 2026-12-04
+
+Release build. Tested as 2.6.9 Dev on the bench and on the Dev upgrade channel.
+
+- **SD card health check and recovery** [#93]: some SD cards stop answering after the controller has run for a while. Until now every page stored on the card then showed "Nope, not here." until the controller was rebooted.
+  - The watchdog cog asks the card for its status (CMD13) once a second. Cards whose CMD13 replies were found unreliable at mount are not checked.
+  - After 3 failed checks in a row it unmounts the card and mounts it again, which starts the card over with CMD0. It keeps trying every 5 seconds until the card answers. No reboot is needed.
+  - While the card is in error, the OLED turns on and shows an SD card error screen (a gray card with a red X, "SD ERROR"). It stays on until the card is back, then the normal screen returns.
+  - Pages that can't be read from the card now return a **503 Service Unavailable** page naming the file and the SD error, in place of a misleading 404. Missing files still get the 404 page.
+  - A file read that fails partway through now ends the reply. It used to keep sending the last good block.
+
 ## 2.6.8 (Rocklin): 2026-12-02
 
 Release build. Everything here was tested as 2.6.8 Dev on the bench and on the Dev upgrade channel.
